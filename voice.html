@@ -5,87 +5,194 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Voice window</title>
 <style>
-body{margin:0;padding:18px;background:#fbf8f6;color:#222;font:16px/1.45 system-ui,sans-serif}
-h1{margin:0 0 4px;font-size:19px;color:#7a1f2b}
-button{font:inherit;font-weight:700;background:#7a1f2b;color:#fff;border:0;border-radius:22px;padding:11px 18px;margin:6px 6px 0 0;cursor:pointer}
-button.plain{background:#fff;color:#7a1f2b;border:2px solid #7a1f2b}
-.row{background:#fff;border:1px solid #e7dadc;border-radius:10px;padding:12px;margin-top:12px}
-.res{font-weight:700}.pass{color:#1b6e2a}.fail{color:#b3261e}
-#heard{margin-top:8px;min-height:1.4em}#heard span{color:#777}
+*{box-sizing:border-box}
+body{margin:0;padding:16px;background:#fbf8f6;color:#222;font:16px/1.45 system-ui,sans-serif;text-align:center}
+button,select{font:inherit}
+.btn{font-weight:700;background:#7a1f2b;color:#fff;border:0;border-radius:20px;padding:9px 18px;cursor:pointer}
+.btn.plain{background:#fff;color:#7a1f2b;border:2px solid #7a1f2b}
+#main{width:112px;height:112px;border-radius:50%;border:0;font-size:42px;color:#fff;background:#7a1f2b;cursor:pointer;margin-top:6px}
+#main.listening{background:#c62828;animation:pulse 1.6s ease-in-out infinite}
+#main.off{background:#9a9a9a}
+@keyframes pulse{50%{box-shadow:0 0 0 12px rgba(198,40,40,.18)}}
+@media (prefers-reduced-motion:reduce){#main.listening{animation:none}}
+#state{font-weight:700;margin:10px 0 4px;min-height:3em}
+#words{background:#fff;border:1px solid #e7dadc;border-radius:10px;padding:10px;text-align:left;min-height:64px;max-height:150px;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere}
+#words span{color:#777}
+#answer{text-align:left;margin-top:10px;white-space:pre-wrap;overflow-wrap:anywhere}
+details{text-align:left;margin-top:12px}summary{cursor:pointer;font-weight:700;color:#7a1f2b}
+label{display:flex;justify-content:space-between;gap:10px;align-items:center;margin-top:8px}
+select{max-width:200px}
+#first{background:#fff;border:2px solid #7a1f2b;border-radius:12px;padding:14px;text-align:left}
+[hidden]{display:none!important}
 </style>
 </head>
 <body>
-<h1>Voice window test</h1>
-<div class="row">Link to the app: <span class="res" id="link">waiting…</span></div>
-<div class="row">Microphone here: <span class="res" id="mic">not tried</span><br>
-  <button id="listen">🎤 Tap, then say something</button>
-  <div id="heard" aria-live="polite"></div></div>
-<div class="row">Reading aloud: <span class="res" id="say">not tried</span><br>
-  <button id="speak">🔊 Read a sentence</button>
-  <div id="asked" hidden>Did you hear it? <button id="yes">Yes</button><button id="no" class="plain">No</button></div></div>
+<div id="first" hidden>
+  <p style="margin-top:0">Some browsers send the sound to their own online service to turn it into text. This window does not record, save or upload sound.</p>
+  <button class="btn" id="ok">Start</button> <button class="btn plain" id="nope">Not now</button>
+</div>
+<div id="all">
+  <button id="main" type="button" aria-label="Tap to talk">🎤</button>
+  <div id="state" role="status">Tap to talk</div>
+  <div id="words" aria-live="polite"></div>
+  <button class="btn plain" id="copy" style="margin-top:8px" hidden>Copy</button>
+  <div id="answer"></div>
+  <details>
+    <summary>Settings</summary>
+    <label>Language <select id="lang"><option value="en-IN">English (India)</option><option value="hi-IN">Hindi (India)</option><option value="en-GB">English (UK)</option></select></label>
+    <label>Send when I pause <input type="checkbox" id="pause"></label>
+    <label>Read answers aloud <input type="checkbox" id="aloud"></label>
+    <label>Reading speed <select id="rate"><option>1</option><option>1.1</option><option>1.25</option><option>1.4</option></select></label>
+    <label>Voice <select id="voice"></select></label>
+    <p style="font-size:13px;color:#666">Reading answers aloud comes in a later step.</p>
+  </details>
+</div>
 <script>
 (function () {
   var $ = function (i) { return document.getElementById(i); };
+  /* only settings are ever saved here, never what was said */
+  var set = {lang: 'en-IN', pause: true, aloud: true, rate: '1.1', voice: '', agreed: false};
+  try { Object.assign(set, JSON.parse(localStorage.getItem('voiceSettings') || '{}')); } catch (x) {}
+  function save() { try { localStorage.setItem('voiceSettings', JSON.stringify(set)); } catch (x) {} }
+
+  /* ---------- the link to the app: text only, one exact address, one code ---------- */
   var hash = new URLSearchParams(location.hash.slice(1)), code = hash.get('code') || '', origin = hash.get('origin') || '';
-  // only ever talk to the exact app address given, and only if it is a Google Apps Script one
   var good = false;
   try { var u = new URL(origin); good = u.protocol === 'https:' && /(^|[-.])script\.googleusercontent\.com$/.test(u.hostname) && u.origin === origin && code.length >= 8; } catch (x) {}
-  var app = good ? window.opener : null, last = 0;
-
-  function send(type, more) {
-    if (app) app.postMessage(Object.assign({from: 'vvs-voice', v: 1, code: code, type: type}, more || {}), origin);
-  }
-  function mark(id, ok, detail) {
-    $(id).textContent = (ok ? 'PASS' : 'FAIL') + (detail ? ' – ' + detail : '');
-    $(id).className = 'res ' + (ok ? 'pass' : 'fail');
-    if (id !== 'link') send('result', {name: id, ok: ok, detail: String(detail || '').slice(0, 200)});
-  }
-
+  var app = good ? window.opener : null, seen = 0, lost = false;
+  function send(type, more) { if (app) app.postMessage(Object.assign({from: 'vvs-voice', v: 1, code: code, type: type}, more || {}), origin); }
   window.addEventListener('message', function (e) {
     var m = e.data;
     if (!app || e.origin !== origin || e.source !== app || !m || m.from !== 'vvs-app' || m.code !== code) return;
-    last = Date.now();
-    if (m.type === 'hello') { mark('link', true, 'connected'); send('got-hello'); }
+    seen = Date.now();
+    if (lost) { lost = false; show('ready'); }
     if (m.type === 'ping') send('pong');
+    if (m.type === 'answer') $('answer').textContent = String(m.text || '').slice(0, 2000);
   });
   if (app) {
-    var tries = 0, knock = setInterval(function () { if (last || ++tries > 10) { clearInterval(knock); if (!last) mark('link', false, 'the app did not answer'); } else send('ready'); }, 700);
+    var knock = setInterval(function () { if (seen) clearInterval(knock); else send('ready'); }, 700);
+    setTimeout(function () { clearInterval(knock); }, 15000);
     send('ready');
-    setInterval(function () { if (last && Date.now() - last > 16000) mark('link', false, 'Not connected. The app is closed.'); }, 4000);
-  } else mark('link', false, 'not opened from the app');
+    setInterval(function () { if (seen && !lost && Date.now() - seen > 16000) { lost = true; stop(); show('lost'); } }, 3000);
+    window.addEventListener('pagehide', function () { send('bye'); });
+  }
 
-  var SR = window.SpeechRecognition || window.webkitSpeechRecognition, rec = null;
-  $('listen').onclick = function () {
-    if (!SR) return mark('mic', false, 'this browser cannot turn speech into text');
-    if (rec) { rec.stop(); return; }
-    var got = false, failed = '';
-    rec = new SR(); rec.lang = 'en-IN'; rec.interimResults = true; rec.continuous = false;
-    rec.onstart = function () { $('mic').textContent = 'listening…'; $('mic').className = 'res'; };
-    rec.onresult = function (e) {
-      var done = '', moving = '';
-      for (var i = 0; i < e.results.length; i++) (e.results[i].isFinal ? (done += e.results[i][0].transcript) : (moving += e.results[i][0].transcript));
-      $('heard').textContent = done;
-      var s = document.createElement('span'); s.textContent = moving; $('heard').appendChild(s);
-      got = true;
+  /* ---------- states ---------- */
+  var SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+  var state = 'ready';
+  var LOOK = {
+    ready: ['🎤', '', 'Tap to talk'],
+    listening: ['➤', 'listening', 'Listening… pause to send, or tap to send now'],
+    lost: ['🎤', 'off', 'The app is closed. Open it and press Voice again'],
+    blocked: ['🎤', 'off', 'The microphone is blocked. Click the icon at the left of the address bar, set Microphone to Allow, then tap to try again'],
+    none: ['🎤', 'off', 'This browser cannot turn speech into text. Use dictation in the app’s chat box instead: Windows key + H, Mac Edit then Start Dictation, or the microphone on a phone keyboard']
+  };
+  function show(name, words) {
+    state = name;
+    var l = LOOK[name];
+    $('main').textContent = l[0]; $('main').className = l[1];
+    $('state').textContent = words || l[2];
+    $('main').setAttribute('aria-label', words || l[2]);
+  }
+
+  /* ---------- listening ---------- */
+  var rec = null, id = Date.now() % 100000, parts = [], moving = '', alts = [], timer = null, quiet = 0, error = '';
+  function join(a, b) { return (a && b ? a.replace(/\s+$/, '') + ' ' + b.replace(/^\s+/, '') : a || b).trim(); }
+  function heard() { return join(parts.join(' '), moving).replace(/\s+/g, ' ').slice(0, 2000); }
+  function paint() {
+    $('words').textContent = parts.join(' ').trim();
+    if (moving) { var s = document.createElement('span'); s.textContent = (parts.length ? ' ' : '') + moving.trim(); $('words').appendChild(s); }
+    $('words').scrollTop = 1e6;
+    $('copy').hidden = !heard();
+  }
+  function wait() {
+    clearTimeout(timer);
+    if (set.pause && heard()) timer = setTimeout(finish, moving ? 1500 : 950);
+  }
+  function listen() {
+    var r = new SR();
+    r.lang = set.lang; r.continuous = true; r.interimResults = true; r.maxAlternatives = 3;
+    var taken = 0;          // results of this session already kept
+    r.onresult = function (e) {
+      if (rec !== r) return;          // words that arrive after a message was sent are dropped
+      var live = '';
+      for (var i = taken; i < e.results.length; i++) {
+        var res = e.results[i];
+        if (res.isFinal) {
+          parts.push(res[0].transcript.trim()); taken = i + 1;
+          for (var j = 1; j < res.length; j++) if (alts.length < 3) alts.push(join(parts.slice(0, -1).join(' '), res[j].transcript.trim()).slice(0, 2000));
+        } else live += res[0].transcript;
+      }
+      moving = live; quiet = 0;
+      paint(); send('partial', {id: id, text: heard()}); wait();
     };
-    rec.onerror = function (e) { failed = e.error; };
-    rec.onend = function () { rec = null; mark('mic', got, got ? 'heard: ' + $('heard').textContent : failed || 'nothing was heard'); };
-    try { rec.start(); } catch (x) { rec = null; mark('mic', false, x.message); }
+    r.onerror = function (e) { if (rec === r && e.error !== 'aborted' && e.error !== 'no-speech') error = e.error; };
+    r.onend = function () {
+      if (rec !== r) return;
+      // the words not yet settled are kept when the browser stops by itself
+      if (moving) { parts.push(moving.trim()); moving = ''; paint(); }
+      if (error) {
+        rec = null; clearTimeout(timer);
+        if (error === 'not-allowed' || error === 'service-not-allowed') return show('blocked');
+        return show('ready', error === 'audio-capture' ? 'No microphone was found' : error === 'network' ? 'Speech needs the internet. Check the connection, or type instead' : 'Voice stopped. Tap to try again');
+      }
+      if (!heard() && ++quiet > 3) { rec = null; return show('ready'); }
+      listen();          // the browser stopped after a silence; carry on quietly
+    };
+    rec = r;
+    try { r.start(); } catch (x) { rec = null; show('ready', 'Voice stopped. Tap to try again'); }
+  }
+  function start() {
+    if (!SR) return show('none');
+    if (!set.agreed) { $('first').hidden = false; $('all').hidden = true; return; }
+    parts = []; moving = ''; alts = []; quiet = 0; error = ''; id++;
+    paint(); show('listening'); listen();
+  }
+  function stop() {
+    clearTimeout(timer);
+    var r = rec; rec = null;
+    if (r) try { r.abort(); } catch (x) {}
+  }
+  function finish() {
+    var text = heard();
+    stop();
+    if (moving) { parts.push(moving.trim()); moving = ''; paint(); }
+    if (!text) return show('ready');
+    send('final', {id: id, text: text, alternatives: alts});
+    show('ready', app && seen ? 'Sent to the chat box. Tap to talk' : 'Press Copy, then paste it where you need it');
+  }
+  function press() {
+    if (state === 'listening') finish();
+    else if (state !== 'lost' && state !== 'none') start();
+  }
+  $('main').onclick = press;
+  document.addEventListener('keydown', function (e) {
+    if (e.key === 'Escape' && state === 'listening') { stop(); send('stop'); parts = []; moving = ''; paint(); show('ready'); }
+    if (e.key === ' ' && !/^(SELECT|INPUT|BUTTON|SUMMARY)$/.test(e.target.tagName) && $('first').hidden) { e.preventDefault(); press(); }
+  });
+  $('ok').onclick = function () { set.agreed = true; save(); $('first').hidden = true; $('all').hidden = false; start(); };
+  $('nope').onclick = function () { $('first').hidden = true; $('all').hidden = false; show('ready'); };
+  $('copy').onclick = function () {
+    var t = heard();
+    var done = function () { $('copy').textContent = 'Copied'; setTimeout(function () { $('copy').textContent = 'Copy'; }, 1500); };
+    navigator.clipboard.writeText(t).then(done, function () {});
   };
 
-  $('speak').onclick = function () {
-    if (!window.speechSynthesis) return mark('say', false, 'this browser cannot read aloud');
-    speechSynthesis.cancel();
-    var t = new SpeechSynthesisUtterance('This is a test. Lesson three is free.');
-    t.lang = 'en-IN'; t.rate = 1.1;
-    var v = speechSynthesis.getVoices();
-    t.voice = v.filter(function (q) { return q.lang === 'en-IN'; })[0] || v.filter(function (q) { return /^en/.test(q.lang); })[0] || null;
-    t.onerror = function (e) { mark('say', false, e.error); };
-    speechSynthesis.speak(t);
-    $('asked').hidden = false;
-  };
-  $('yes').onclick = function () { $('asked').hidden = true; mark('say', true, 'heard'); };
-  $('no').onclick = function () { $('asked').hidden = true; mark('say', false, 'nothing was heard'); };
+  /* ---------- settings ---------- */
+  ['lang', 'rate'].forEach(function (k) { $(k).value = set[k]; $(k).onchange = function () { set[k] = $(k).value; save(); }; });
+  ['pause', 'aloud'].forEach(function (k) { $(k).checked = set[k]; $(k).onchange = function () { set[k] = $(k).checked; save(); }; });
+  function voices() {
+    var list = window.speechSynthesis ? speechSynthesis.getVoices().filter(function (v) { return /^(en|hi)/.test(v.lang); }) : [];
+    $('voice').textContent = '';
+    [{name: '', lang: ''}].concat(list).forEach(function (v) {
+      var o = document.createElement('option'); o.value = v.name; o.textContent = v.name ? v.name + ' (' + v.lang + ')' : 'Automatic'; $('voice').appendChild(o);
+    });
+    $('voice').value = set.voice;
+  }
+  $('voice').onchange = function () { set.voice = $('voice').value; save(); };
+  voices();
+  if (window.speechSynthesis) speechSynthesis.onvoiceschanged = voices;
+  if (!SR) show('none');
 })();
 </script>
 </body>
