@@ -1,0 +1,92 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Voice window</title>
+<style>
+body{margin:0;padding:18px;background:#fbf8f6;color:#222;font:16px/1.45 system-ui,sans-serif}
+h1{margin:0 0 4px;font-size:19px;color:#7a1f2b}
+button{font:inherit;font-weight:700;background:#7a1f2b;color:#fff;border:0;border-radius:22px;padding:11px 18px;margin:6px 6px 0 0;cursor:pointer}
+button.plain{background:#fff;color:#7a1f2b;border:2px solid #7a1f2b}
+.row{background:#fff;border:1px solid #e7dadc;border-radius:10px;padding:12px;margin-top:12px}
+.res{font-weight:700}.pass{color:#1b6e2a}.fail{color:#b3261e}
+#heard{margin-top:8px;min-height:1.4em}#heard span{color:#777}
+</style>
+</head>
+<body>
+<h1>Voice window test</h1>
+<div class="row">Link to the app: <span class="res" id="link">waiting…</span></div>
+<div class="row">Microphone here: <span class="res" id="mic">not tried</span><br>
+  <button id="listen">🎤 Tap, then say something</button>
+  <div id="heard" aria-live="polite"></div></div>
+<div class="row">Reading aloud: <span class="res" id="say">not tried</span><br>
+  <button id="speak">🔊 Read a sentence</button>
+  <div id="asked" hidden>Did you hear it? <button id="yes">Yes</button><button id="no" class="plain">No</button></div></div>
+<script>
+(function () {
+  var $ = function (i) { return document.getElementById(i); };
+  var hash = new URLSearchParams(location.hash.slice(1)), code = hash.get('code') || '', origin = hash.get('origin') || '';
+  // only ever talk to the exact app address given, and only if it is a Google Apps Script one
+  var good = false;
+  try { var u = new URL(origin); good = u.protocol === 'https:' && /(^|[-.])script\.googleusercontent\.com$/.test(u.hostname) && u.origin === origin && code.length >= 8; } catch (x) {}
+  var app = good ? window.opener : null, last = 0;
+
+  function send(type, more) {
+    if (app) app.postMessage(Object.assign({from: 'vvs-voice', v: 1, code: code, type: type}, more || {}), origin);
+  }
+  function mark(id, ok, detail) {
+    $(id).textContent = (ok ? 'PASS' : 'FAIL') + (detail ? ' – ' + detail : '');
+    $(id).className = 'res ' + (ok ? 'pass' : 'fail');
+    if (id !== 'link') send('result', {name: id, ok: ok, detail: String(detail || '').slice(0, 200)});
+  }
+
+  window.addEventListener('message', function (e) {
+    var m = e.data;
+    if (!app || e.origin !== origin || e.source !== app || !m || m.from !== 'vvs-app' || m.code !== code) return;
+    last = Date.now();
+    if (m.type === 'hello') { mark('link', true, 'connected'); send('got-hello'); }
+    if (m.type === 'ping') send('pong');
+  });
+  if (app) {
+    var tries = 0, knock = setInterval(function () { if (last || ++tries > 10) { clearInterval(knock); if (!last) mark('link', false, 'the app did not answer'); } else send('ready'); }, 700);
+    send('ready');
+    setInterval(function () { if (last && Date.now() - last > 16000) mark('link', false, 'Not connected. The app is closed.'); }, 4000);
+  } else mark('link', false, 'not opened from the app');
+
+  var SR = window.SpeechRecognition || window.webkitSpeechRecognition, rec = null;
+  $('listen').onclick = function () {
+    if (!SR) return mark('mic', false, 'this browser cannot turn speech into text');
+    if (rec) { rec.stop(); return; }
+    var got = false, failed = '';
+    rec = new SR(); rec.lang = 'en-IN'; rec.interimResults = true; rec.continuous = false;
+    rec.onstart = function () { $('mic').textContent = 'listening…'; $('mic').className = 'res'; };
+    rec.onresult = function (e) {
+      var done = '', moving = '';
+      for (var i = 0; i < e.results.length; i++) (e.results[i].isFinal ? (done += e.results[i][0].transcript) : (moving += e.results[i][0].transcript));
+      $('heard').textContent = done;
+      var s = document.createElement('span'); s.textContent = moving; $('heard').appendChild(s);
+      got = true;
+    };
+    rec.onerror = function (e) { failed = e.error; };
+    rec.onend = function () { rec = null; mark('mic', got, got ? 'heard: ' + $('heard').textContent : failed || 'nothing was heard'); };
+    try { rec.start(); } catch (x) { rec = null; mark('mic', false, x.message); }
+  };
+
+  $('speak').onclick = function () {
+    if (!window.speechSynthesis) return mark('say', false, 'this browser cannot read aloud');
+    speechSynthesis.cancel();
+    var t = new SpeechSynthesisUtterance('This is a test. Lesson three is free.');
+    t.lang = 'en-IN'; t.rate = 1.1;
+    var v = speechSynthesis.getVoices();
+    t.voice = v.filter(function (q) { return q.lang === 'en-IN'; })[0] || v.filter(function (q) { return /^en/.test(q.lang); })[0] || null;
+    t.onerror = function (e) { mark('say', false, e.error); };
+    speechSynthesis.speak(t);
+    $('asked').hidden = false;
+  };
+  $('yes').onclick = function () { $('asked').hidden = true; mark('say', true, 'heard'); };
+  $('no').onclick = function () { $('asked').hidden = true; mark('say', false, 'nothing was heard'); };
+})();
+</script>
+</body>
+</html>
