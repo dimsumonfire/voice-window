@@ -67,6 +67,8 @@ select{max-width:200px}
     seen = Date.now();
     if (lost) { lost = false; show('ready'); }
     if (m.type === 'ping') send('pong');
+    if (m.type === 'listen' && $('first').hidden) press();
+    if (m.type === 'cancel') cancel();
     if (m.type === 'answer') $('answer').textContent = String(m.text || '').slice(0, 2000);
   });
   if (app) {
@@ -93,6 +95,8 @@ select{max-width:200px}
     $('main').textContent = l[0]; $('main').className = l[1];
     $('state').textContent = words || l[2];
     $('main').setAttribute('aria-label', words || l[2]);
+    // the app's own button mirrors this, so the window can stay out of sight; problems are explained there too
+    send('state', {listening: name === 'listening', note: name === 'blocked' || name === 'none' || /No microphone|internet|Voice stopped/.test(words || '') ? (words || l[2]) : ''});
   }
 
   /* ---------- listening ---------- */
@@ -161,13 +165,14 @@ select{max-width:200px}
     send('final', {id: id, text: text, alternatives: alts});
     show('ready', app && seen ? 'Sent to the chat box. Tap to talk' : 'Press Copy, then paste it where you need it');
   }
+  function cancel() { if (state !== 'listening') return; stop(); send('stop'); parts = []; moving = ''; paint(); show('ready'); }
   function press() {
     if (state === 'listening') finish();
     else if (state !== 'lost' && state !== 'none') start();
   }
   $('main').onclick = press;
   document.addEventListener('keydown', function (e) {
-    if (e.key === 'Escape' && state === 'listening') { stop(); send('stop'); parts = []; moving = ''; paint(); show('ready'); }
+    if (e.key === 'Escape') cancel();
     if (e.key === ' ' && !/^(SELECT|INPUT|BUTTON|SUMMARY)$/.test(e.target.tagName) && $('first').hidden) { e.preventDefault(); press(); }
   });
   $('ok').onclick = function () { set.agreed = true; save(); $('first').hidden = true; $('all').hidden = false; start(); };
@@ -193,6 +198,8 @@ select{max-width:200px}
   voices();
   if (window.speechSynthesis) speechSynthesis.onvoiceschanged = voices;
   if (!SR) show('none');
+  // opened by the Voice button in the app: listen at once. The first time ever, it asks first.
+  else if (app && hash.get('start') === '1') start();
 })();
 </script>
 </body>
